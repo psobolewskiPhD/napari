@@ -591,7 +591,7 @@ class Labels(ScalarFieldBase):
             raise ValueError('contour value must be >= 0')
         self._contour = contour
         self.events.contour()
-        self.refresh(extent=False)
+        self._refresh_display()
 
     @property
     def brush_size(self) -> int:
@@ -664,7 +664,7 @@ class Labels(ScalarFieldBase):
         self._color_mode = color_mode
         self.events.colormap()  # Will update the LabelVispyColormap shader
         self.events.selected_label()
-        self.refresh(extent=False)
+        self._refresh_display()
 
     @ScalarFieldBase.data.setter
     def data(self, data: LayerDataProtocol | MultiScaleData) -> None:
@@ -843,7 +843,7 @@ class Labels(ScalarFieldBase):
         self.events.selected_label()
 
         if self.show_selected_label:
-            self.refresh(extent=False)
+            self._refresh_display()
 
     def swap_selected_and_background_labels(self) -> None:
         """Swap between the selected label and the background label."""
@@ -863,7 +863,7 @@ class Labels(ScalarFieldBase):
         self.colormap.use_selection = show_selected
         self.colormap.selection = self.selected_label
         self.events.show_selected_label(show_selected_label=show_selected)
-        self.refresh(extent=False)
+        self._refresh_display()
 
     # Only overriding to change the docstring
     @property
@@ -943,6 +943,18 @@ class Labels(ScalarFieldBase):
         see https://github.com/napari/napari/issues/6084).
         """
         return vispy_texture_dtype(data)
+
+    def _refresh_display(self) -> None:
+        """Re-map the loaded slice after a change that only affects display.
+
+        Unlike ``refresh``, this does not re-read the data.
+        """
+        # A hidden layer re-slices when shown.
+        if self._refresh_blocked or not self.visible:
+            return
+        state = self._slicing_state
+        state._slice = state._slice.to_displayed(self._raw_to_displayed)
+        self._refresh_sync(data_displayed=True, thumbnail=True)
 
     def _partial_labels_refresh(self) -> None:
         """Prepares and displays only an updated part of the labels."""

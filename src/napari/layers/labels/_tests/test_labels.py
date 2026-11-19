@@ -2,6 +2,7 @@ import copy
 import itertools
 import time
 from collections import defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 
@@ -790,6 +791,73 @@ def test_show_selected_label():
     other_labels = np.unique(layer.data)[2:]
     other_colors = np.array([layer.get_color(x) for x in other_labels])
     assert np.allclose(other_colors, none_color)
+
+
+def _two_squares() -> np.ndarray:
+    data = np.zeros((2, 10, 10), dtype=np.int32)
+    data[:, 2:5, 2:5] = 1
+    data[:, 6:9, 6:9] = 2
+    return data
+
+
+@pytest.mark.parametrize(
+    ('show_selected_label', 'attr', 'value'),
+    [
+        (False, 'contour', 1),
+        (False, 'show_selected_label', True),
+        (True, 'selected_label', 2),
+        (
+            False,
+            'colormap',
+            DirectLabelColormap(
+                color_dict={None: 'black', 1: 'red', 2: 'blue'}
+            ),
+        ),
+    ],
+)
+def test_display_change_does_not_reslice(show_selected_label, attr, value):
+    """Display-only changes re-map the loaded slice instead of re-reading data."""
+    layer = Labels(_two_squares())
+    layer.show_selected_label = show_selected_label
+    raw = layer._slice.image.raw
+    set_data_calls = []
+    layer.events.set_data.connect(lambda e: set_data_calls.append(e))
+
+    setattr(layer, attr, value)
+
+    assert layer._slice.image.raw is raw
+    assert len(set_data_calls) == 1
+    view = layer._data_view.copy()
+    thumbnail = layer.thumbnail.copy()
+    layer.refresh()
+    assert layer._slice.image.raw is not raw
+    npt.assert_array_equal(layer._data_view, view)
+    npt.assert_array_equal(layer.thumbnail, thumbnail)
+
+
+@contextmanager
+def _hidden(layer):
+    layer.visible = False
+    yield
+    layer.visible = True
+
+
+@pytest.mark.parametrize(
+    'context',
+    [_hidden, lambda layer: layer._block_refresh()],
+    ids=['hidden', 'refresh_blocked'],
+)
+def test_display_change_deferred_while_hidden_or_blocked(context):
+    layer = Labels(_two_squares())
+    view = layer._data_view
+    with context(layer):
+        layer.contour = 1
+        assert layer._data_view is view
+    layer.refresh()
+
+    expected = Labels(_two_squares())
+    expected.contour = 1
+    npt.assert_array_equal(layer._data_view, expected._data_view)
 
 
 def test_paint():
